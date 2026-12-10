@@ -14,9 +14,9 @@ This project investigates browsing behavior and purchase conversion among new an
 
 | Section | Responsibility | Status |
 |---|---|---|
-| A. Data Preparation & Exploratory Data Analysis | Person 1 | Complete |
-| B. Statistical Modeling & Inference | Person 2 | Complete |
-| C. Model Diagnostics & Assessment | Yiran Chen | Complete; model revisions await team review |
+| A. Data Preparation & Exploratory Data Analysis | Haoye Xu 
+| B. Statistical Modeling & Inference | Tien Le 
+| C. Model Diagnostics & Assessment | Yiran Chen
 
 ## Data
 
