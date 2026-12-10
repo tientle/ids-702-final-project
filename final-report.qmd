@@ -49,7 +49,19 @@ model1 <- glm(Revenue ~ Duration_Minutes + VisitorType + ProductRelated + Weeken
 model2 <- glm(Revenue ~ Duration_Minutes * VisitorType + ProductRelated + Weekend,
               data=df_clean, family=binomial())
 
-library(car)
+term_vif <- function(model) {
+  assignment <- attr(model.matrix(model), "assign")[-1L]
+  correlation <- cov2cor(vcov(model)[-1L, -1L, drop = FALSE])
+  terms <- attr(terms(model), "term.labels")
+  values <- t(vapply(seq_along(terms), function(i) {
+    columns <- which(assignment == i)
+    gvif <- det(correlation[columns, columns, drop = FALSE]) *
+      det(correlation[-columns, -columns, drop = FALSE]) / det(correlation)
+    c(gvif, length(columns), gvif^(1 / (2 * length(columns))))
+  }, numeric(3)))
+  rownames(values) <- terms
+  if (all(values[, 2] == 1)) values[, 1] else values
+}
 library(pROC)
 library(ResourceSelection)
 dir.create("outputs/diagnostics", recursive=TRUE, showWarnings=FALSE)
@@ -95,9 +107,9 @@ functional_tests <- fit_metrics |> filter(Model %in% c("M2","M3","M4")) |>
     Assessment="Inspect partial residual plots; no flexible-curve models fitted")
 predictor_cor <- cor(d_assess[,c("Duration_Minutes","Log_Duration","ProductRelated",
                                 "Administrative","Informational","ExitRates")])
-vif_main <- tibble(Predictor=names(car::vif(model1)),VIF=as.numeric(car::vif(model1)))
-vif_interaction <- tibble(Predictor=names(car::vif(model2)),VIF=as.numeric(car::vif(model2)))
-v4<-car::vif(model4)
+vif_main <- tibble(Predictor=names(term_vif(model1)),VIF=as.numeric(term_vif(model1)))
+vif_interaction <- tibble(Predictor=names(term_vif(model2)),VIF=as.numeric(term_vif(model2)))
+v4<-term_vif(model4)
 vif_proposed <- tibble(Term=rownames(v4),GVIF=v4[,1],df=v4[,2],adjusted_GVIF=v4[,3])
 numerical_checks <- bind_rows(lapply(names(models_assess),function(nm) {
   m<-models_assess[[nm]]
@@ -284,9 +296,15 @@ When we considered other factors, such as the number of pages visited, how frequ
 
 We recommend using browsing time alongside other engagement metrics to better understand customer behavior. Our findings do not support setting different browsing-time targets for new and returning visitors. Instead, product teams should focus on helping shoppers find relevant products, evaluate product information, and navigate the website easily. Longer browsing sessions alone should not be treated as a measure of success.
 
+## Decision to make
+
+Approve a small A/B test that makes key product details easier to find. Randomly show shoppers either the current or revised page and compare the share of visits ending in a purchase. Track browsing time as a secondary measure.
+
 ## Why this question matters
 
 A long visit could mean that someone is interested, comparing products or having trouble finding information. Those possibilities suggest different product decisions. Previous research has shown that browsing and session information can help explain purchasing behavior (Sakar et al., 2019). We focus on whether visitor type changes the relationship between product browsing time and purchase conversion, after accounting for other browsing behaviors and session characteristics.
+
+\newpage
 
 ## What we observed
 
@@ -302,8 +320,6 @@ df_clean |> group_by(VisitorType) |>
 ```
 
 Overall, 15.45% of sessions ended in a purchase. Returning visitors spent about twice as long on product pages on average, yet had a lower conversion rate. These descriptive differences do not account for the composition of the sessions, and they do not tell us whether an additional minute has the same association with purchasing in each group.
-
-\newpage
 
 ## Interpreting the adjusted results
 
@@ -322,7 +338,7 @@ Browsing time may reflect different shopping goals. Some visitors may spend more
 
 ## What the product team can do next
 
-Treat browsing duration as one signal alongside page count and navigation behavior. Investigate whether first-time visitors need clearer product information or guidance, and whether returning visitors can easily find products they already know. These are ideas to test, rather than effects demonstrated by this analysis. A randomized test of a specific design change could assess its effect on conversion. We would also collect information on shopping goals, product categories and prior visits to better understand the patterns.
+Treat browsing duration as one signal alongside page count and navigation behavior. Investigate whether first-time visitors need clearer product information or guidance, and whether returning visitors can easily find products they already know. An A/B test can estimate whether a specific design change improves conversion. We would also collect information on shopping goals, product categories and prior visits to better understand the patterns.
 
 We used logistic regression with a duration-by-visitor interaction. The technical appendix explains the additional adjustment, transformation and diagnostic checks underlying these conclusions.
 
@@ -368,7 +384,7 @@ The binary outcome is compatible with a Bernoulli logistic model. Sampling diffe
 partial_log_plot
 ```
 
-The raw-duration partial residual plots raise concerns about a constant slope, especially across very short and long sessions. We therefore evaluated a log-duration alternative. The transformation allows the association of an additional minute with log odds to become smaller at longer durations. It was not chosen simply to make the predictor less skewed. The log-duration plots remain imperfect, so the transformation should be viewed as a useful simplification rather than proof that the mean relationship is exactly correct. Product page count is also assessed using a partial residual plot in the detailed workbook.
+The raw-duration partial residual plots raise concerns about a constant slope, especially across very short and long sessions. We therefore evaluated a log-duration alternative. The transformation allows the association of an additional minute with log odds to become smaller at longer durations. It was not chosen simply to make the predictor less skewed. The log-duration plots remain imperfect, so the transformation is a useful simplification, with some curvature still visible. Product page count is also assessed using a partial residual plot in the detailed workbook.
 
 ## Correlation, VIF and numerical stability
 
@@ -389,7 +405,7 @@ All models converged, have full-rank design matrices and show no boundary fit. N
 residual_plot
 ```
 
-The two residual bands follow from observing only purchases and non-purchases; they are not evidence of a normality violation. We assess model form alongside these plots rather than interpreting their shape as a linear-regression residual plot.
+The two residual bands follow from observing only purchases and non-purchases; they are not evidence of a normality violation. We assess model form alongside these plots.
 
 ```{r}
 #| label: fig-cooks-comparison
@@ -400,7 +416,7 @@ The two residual bands follow from observing only purchases and non-purchases; t
 cook_plot
 ```
 
-There are `r influence_summary$Flagged[1]` M2 sessions and `r influence_summary$Flagged[2]` M4 sessions above $4/n$. Maximum Cook's distances are `r round(influence_summary$Max_Cook[1],3)` and `r round(influence_summary$Max_Cook[2],3)`, respectively. A low screening cutoff can flag many observations in a large sample. We retain the original sample and refit M4 after removing the largest one and five cases, rather than deleting every flagged session. Removing exact duplicate rows is checked separately. The 10-to-20-minute odds ratios remain close to their full-sample values in these checks; detailed values are available in the workbook.
+There are `r influence_summary$Flagged[1]` M2 sessions and `r influence_summary$Flagged[2]` M4 sessions above $4/n$. Maximum Cook's distances are `r round(influence_summary$Max_Cook[1],3)` and `r round(influence_summary$Max_Cook[2],3)`, respectively. A low screening cutoff can flag many observations in a large sample. We retain the original sample and refit M4 after removing the largest one and five cases. Removing exact duplicate rows is checked separately. The 10-to-20-minute odds ratios remain close to their full-sample values in these checks; detailed values are available in the workbook.
 
 ## Overall fit and model comparison
 
@@ -411,7 +427,7 @@ There are `r influence_summary$Flagged[1]` M2 sessions and `r influence_summary$
 knitr::kable(table_fit,booktabs=TRUE)
 ```
 
-M4 has the lowest AIC of these four models. Raw- and log-duration models are nonnested, so we compare AIC rather than using an LR test between them. McFadden's pseudo-$R^2$ compares log likelihood with an intercept-only model, rather than measuring variance explained. The Hosmer-Lemeshow test checks calibration across ten fitted-probability groups; its nonsignificant M4 result does not establish that all assumptions hold.
+M4 has the lowest AIC of these four models. Raw- and log-duration models are nonnested, so we compare them using AIC. McFadden's pseudo-$R^2$ compares log likelihood with an intercept-only model. The Hosmer-Lemeshow test checks calibration across ten fitted-probability groups; its nonsignificant M4 result does not establish that all assumptions hold.
 
 \newpage
 
@@ -439,7 +455,7 @@ table_contrast |>
   knitr::kable(booktabs = TRUE)
 ```
 
-The original 60-minute illustration at 18 product pages is poorly supported: among sessions with 15–21 product pages, no new visitor reaches 60 minutes. The new-visitor maximum is about 43.1 minutes and its 95th percentile is 26.2. We therefore display 5–25 minutes. Predicted probabilities are calculated for a reference session with 18 product pages (the sample median), occurring on a weekday in May, with traffic code 2 and administrative page count, informational page count, and exit rate held at their respective medians. The shaded regions represent pointwise 95% confidence intervals. The displayed probabilities are conditional on this specified profile rather than visitor-group averages, and support for every joint covariate combination remains limited.
+The original 60-minute illustration at 18 product pages is poorly supported: among sessions with 15–21 product pages, no new visitor reaches 60 minutes. The new-visitor maximum is about 43.1 minutes and its 95th percentile is 26.2. We therefore display 5–25 minutes. Predicted probabilities are calculated for a reference session with 18 product pages (the sample median), occurring on a weekday in May, with traffic code 2 and administrative page count, informational page count, and exit rate held at their respective medians. The shaded regions represent pointwise 95% confidence intervals. These estimates apply to the reference session described above. Purchase rates can vary across other session profiles. Some combinations of session characteristics have limited data support.
 
 ## Brief classification assessment
 
@@ -458,7 +474,7 @@ The threshold illustrates an equal-cost decision if probabilities are calibrated
 
 ## Limitations and future work
 
-The analysis is observational. Shopping goals, product mix, prices and prior purchase history were not measured. Other navigation and exit behavior may be part of the browsing process rather than confounders, so their adjustment also changes the interpretation. Results depend on functional form, with remaining curvature and sparse long-duration sessions limiting a simple slope model. The historical sample from one site and the exclusion of other visitor types limit generalization. Model choices were evaluated on the same data, and the reported intervals do not account for that selection. Future data should include session identifiers, timestamps, shopping goals and product details; randomized design changes would support stronger conclusions about conversion.
+The analysis is observational. Shopping goals, product mix, prices and prior purchase history were not measured. Other navigation and exit behavior may be part of the browsing process. Adjusting for them changes how we interpret the results. Results depend on functional form, with remaining curvature and sparse long-duration sessions limiting a simple slope model. The historical sample from one site and the exclusion of other visitor types limit generalization. Model choices were evaluated on the same data, and the reported intervals do not account for that selection. Future data should include session identifiers, timestamps, shopping goals and product details; randomized design changes would support stronger conclusions about conversion.
 
 **References.** Sakar & Kastro (2018). *Online shoppers purchasing intention dataset*. UCI. <https://doi.org/10.24432/C5F88Q>. Sakar et al. (2019). *Neural Computing and Applications, 31*, 6893-6908. <https://doi.org/10.1007/s00521-018-3523-0>.
 
